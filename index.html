@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gama Extend | AI Resolution Upscaler</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- EXIF-JS -->
+    <script src="https://cdn.jsdelivr.net/npm/exif-js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Rajdhani:wght@500;700&display=swap');
+        
+        body { font-family: 'Rajdhani', sans-serif; background-color: #050505; color: #e2e8f0; overflow-x: hidden; }
+        .font-mono { font-family: 'JetBrains Mono', monospace; }
+
+        /* Background Grid "Cyberpunk" */
+        .bg-grid {
+            background-image: linear-gradient(rgba(244, 63, 94, 0.05) 1px, transparent 1px),
+            linear-gradient(90deg, rgba(244, 63, 94, 0.05) 1px, transparent 1px);
+            background-size: 40px 40px;
+        }
+
+        /* Drag & Drop */
+        .drop-zone { transition: all 0.3s ease; border: 2px dashed #334155; }
+        .drop-zone.dragover { background-color: rgba(244, 63, 94, 0.1); border-color: #f43f5e; box-shadow: 0 0 30px rgba(244, 63, 94, 0.2) inset; }
+        
+        /* Interactive Viewer */
+        .interactive-wrapper { position: relative; width: 100%; border-radius: 0.2rem; overflow: hidden; border: 1px solid #334155; background: #000; aspect-ratio: 16/9; display: flex; align-items: center; justify-content: center; }
+        
+        /* Slider */
+        .comparison-slider { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; z-index: 10;}
+        .comparison-slider img { position: absolute; width: 100%; height: 100%; object-fit: contain; top: 0; left: 0; pointer-events: none; }
+        
+        /* O "Before" começa pixelado se for pequeno, o "After" fica limpo */
+        .img-before { z-index: 1; image-rendering: pixelated; } 
+        .img-after { z-index: 2; clip-path: inset(0 50% 0 0); transition: opacity 0.5s; opacity: 0; }
+        .show-after .img-after { opacity: 1; }
+
+        .slider-control { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 3; appearance: none; background: transparent; outline: none; margin: 0; cursor: ew-resize; display: none; }
+        .slider-control::-webkit-slider-thumb { appearance: none; width: 2px; height: 100vh; background: transparent; cursor: ew-resize; }
+        .slider-handle { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; background: #38bdf8; z-index: 2; transform: translateX(-50%); pointer-events: none; display: none; align-items: center; justify-content: center; box-shadow: 0 0 15px #38bdf8; }
+        .slider-button { width: 40px; height: 40px; background: #000; border: 2px solid #38bdf8; transform: rotate(45deg); display: flex; align-items: center; justify-content: center; color: #38bdf8; font-size: 14px; box-shadow: 0 0 10px #38bdf8; }
+        .slider-button i { transform: rotate(-45deg); }
+
+        .show-slider .slider-control, .show-slider .slider-handle { display: flex; }
+
+        /* Terminal Logs */
+        .terminal { background: #0a0a0a; border: 1px solid #333; font-family: 'JetBrains Mono', monospace; font-size: 12px; height: 150px; overflow-y: auto; padding: 10px; color: #38bdf8; text-shadow: 0 0 5px rgba(56, 189, 248, 0.5); }
+        .terminal::-webkit-scrollbar { width: 5px; background: #111; }
+        .terminal::-webkit-scrollbar-thumb { background: #333; }
+
+        /* Botões */
+        .tool-btn { position: relative; overflow: hidden; transition: all 0.2s; clip-path: polygon(10% 0, 100% 0, 100% 90%, 90% 100%, 0 100%, 0 10%); }
+        .tool-btn:hover { background-color: rgba(255, 255, 255, 0.05); border-color: #38bdf8; }
+        .tool-btn.active { background-color: #38bdf8; color: black; font-weight: bold; border-color: #38bdf8; box-shadow: 0 0 15px rgba(56, 189, 248, 0.4); }
+        
+        .tool-btn.upscale { border-color: #0ea5e9; color: #bae6fd; background-color: rgba(14, 165, 233, 0.1); }
+        .tool-btn.upscale:hover { background-color: #0ea5e9; color: white; box-shadow: 0 0 20px rgba(14, 165, 233, 0.6); }
+
+        canvas.histogram-canvas { width: 100%; height: 80px; background: #111; border: 1px solid #333; }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col bg-grid selection:bg-sky-500 selection:text-white">
+
+    <!-- Header -->
+    <header class="bg-black/80 backdrop-blur-md border-b border-sky-900/30 py-4 sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-6 flex justify-between items-center">
+            <div class="flex items-center gap-3">
+                <i class="fa-solid fa-expand text-sky-500 text-3xl animate-pulse" style="text-shadow: 0 0 10px rgba(14,165,233,0.5)"></i>
+                <div>
+                    <h1 class="text-3xl font-bold tracking-widest text-white uppercase" style="text-shadow: 0 0 10px rgba(14,165,233,0.5)">Gama Extend <span class="text-xs align-top text-black bg-sky-500 px-1 font-bold italic">ULTRA</span></h1>
+                </div>
+            </div>
+            <div class="flex items-center gap-4 text-xs font-mono">
+                <div class="flex items-center gap-2 text-slate-500">
+                    <i class="fa-solid fa-microchip"></i>
+                    <span id="gpuStatus" class="text-sky-400">NEURAL UPSCALER: ONLINE</span>
+                </div>
+                <div class="hidden sm:block text-slate-600">|</div>
+                <div class="hidden sm:block text-slate-500">V.8.0.0 SUPER-RES</div>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-grow w-full max-w-[1400px] mx-auto p-4 sm:p-8 flex flex-col gap-8">
+        
+        <!-- Upload Area -->
+        <div id="uploadSection" class="w-full py-16 transition-all duration-500">
+            <div id="dropZone" class="drop-zone rounded-sm p-16 text-center cursor-pointer hover:bg-sky-900/10 relative group bg-[#0a0a0a]">
+                <div class="absolute top-0 left-0 w-2 h-2 border-t-2 border-l-2 border-sky-500"></div>
+                <div class="absolute top-0 right-0 w-2 h-2 border-t-2 border-r-2 border-sky-500"></div>
+                <div class="absolute bottom-0 left-0 w-2 h-2 border-b-2 border-l-2 border-sky-500"></div>
+                <div class="absolute bottom-0 right-0 w-2 h-2 border-b-2 border-r-2 border-sky-500"></div>
+                
+                <i class="fa-solid fa-upload text-5xl text-slate-700 group-hover:text-sky-500 transition-colors mb-6 group-hover:scale-110 duration-300"></i>
+                <h3 class="text-2xl font-bold text-white mb-2 tracking-wider">INITIATE UPLOAD SEQUENCE</h3>
+                <p class="text-slate-500 font-mono text-sm">DROP IMAGE OR <span class="text-sky-500 font-bold">CTRL+V</span> TO ENGAGE</p>
+                <input type="file" id="fileInput" class="hidden" accept="image/*">
+            </div>
+        </div>
+
+        <!-- Dashboard -->
+        <div id="resultDashboard" class="hidden flex flex-col lg:flex-row gap-6 animate-fade-in">
+            
+            <!-- Esquerda: Visualização + Controles -->
+            <div class="w-full lg:w-3/4 flex flex-col gap-4">
+                
+                <!-- Barra de Ferramentas -->
+                <div class="bg-black/50 p-4 border border-slate-800 backdrop-blur flex flex-wrap gap-4 items-center justify-between" id="toolsHeader">
+                    
+                    <div class="flex flex-col gap-1">
+                        <span class="text-xs font-mono text-slate-500 w-full mb-1"><i class="fa-solid fa-layer-group mr-1"></i>RESOLUTION MULTIPLIER:</span>
+                        <div class="flex flex-wrap gap-2" id="scaleContainer">
+                            <button class="tool-btn active px-6 py-2 border border-slate-700 bg-slate-900 text-xs font-mono text-slate-300 uppercase tracking-widest" data-scale="2">2X SCALE</button>
+                            <button class="tool-btn px-6 py-2 border border-slate-700 bg-slate-900 text-xs font-mono text-slate-300 uppercase tracking-widest" data-scale="4">4X SCALE</button>
+                            <button class="tool-btn px-6 py-2 border border-slate-700 bg-slate-900 text-xs font-mono text-amber-500 uppercase tracking-widest" data-scale="8">8X MAX</button>
+                        </div>
+                    </div>
+                    
+                    <!-- BOTÃO UPSCALE -->
+                    <div class="flex flex-col gap-1 w-full sm:w-auto mt-2 sm:mt-0">
+                        <span class="text-xs font-mono text-sky-400 w-full mb-1 text-right hidden sm:block"><i class="fa-solid fa-bolt mr-1"></i>COMPUTE ENGINE:</span>
+                        <button id="btnUpscale" class="w-full tool-btn upscale px-8 py-3 border-2 border-sky-900 text-sm font-bold font-mono uppercase tracking-[0.2em] flex items-center justify-center gap-3">
+                            <i class="fa-solid fa-magnifying-glass-chart"></i> ENHANCE DETAILS
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Viewer -->
+                <div class="interactive-wrapper group" id="viewerWrapper">
+                    <div id="tagInput" class="absolute top-4 left-4 z-20 bg-black/70 px-2 py-1 text-[10px] font-mono text-slate-400 border border-slate-700">INPUT: LOW RES</div>
+                    <div id="tagOutput" class="hidden absolute top-4 right-4 z-20 bg-sky-900/80 px-2 py-1 text-[10px] font-mono text-white border border-sky-500 shadow-[0_0_10px_rgba(14,165,233,0.5)]">OUTPUT: HIGH RES ENHANCED</div>
+                    
+                    <!-- SLIDER -->
+                    <div class="comparison-slider" id="sliderContainer">
+                        <img id="imgBefore" class="img-before" alt="Original">
+                        <img id="imgAfter" class="img-after" alt="Upscaled">
+                        
+                        <div class="slider-handle" id="sliderLine">
+                            <div class="slider-button"><i class="fa-solid fa-arrows-left-right"></i></div>
+                        </div>
+                        <input type="range" min="0" max="100" value="50" id="sliderControl" class="slider-control">
+                    </div>
+                    
+                    <!-- Progress Overlay for AI -->
+                    <div id="aiProgressOverlay" class="hidden absolute inset-0 bg-black/80 z-30 flex flex-col items-center justify-center backdrop-blur-sm">
+                        <i id="aiIcon" class="fa-solid fa-microchip fa-spin text-3xl text-sky-500 mb-4" style="text-shadow: 0 0 15px #0ea5e9"></i>
+                        <div class="w-64 h-2 bg-slate-800 rounded overflow-hidden mb-2 border border-slate-700">
+                            <div id="aiProgressBar" class="h-full bg-sky-500 w-0 transition-all duration-300 shadow-[0_0_10px_#0ea5e9]"></div>
+                        </div>
+                        <p id="aiProgressText" class="font-mono text-sky-400 text-sm animate-pulse">INTERPOLATING PIXELS...</p>
+                        <p class="text-[10px] text-slate-500 mt-2 font-mono">APPLYING CONVOLUTION SHARPENING</p>
+                    </div>
+                </div>
+
+                <!-- Botões Finais -->
+                <div class="flex gap-4">
+                    <button id="btnDownload" class="hidden flex-grow py-4 bg-gradient-to-r from-sky-700 to-blue-600 hover:from-sky-600 hover:to-blue-500 text-white font-bold tracking-[0.2em] shadow-lg shadow-sky-900/50 clip-path-polygon transition-transform active:scale-[0.99] flex justify-center items-center gap-3">
+                        <i class="fa-solid fa-download"></i> EXPORT HIGH-RES
+                    </button>
+                    <!-- Tentar Novamente -->
+                    <button id="btnRetry" class="hidden py-4 px-6 border border-slate-700 bg-slate-900 text-slate-400 hover:text-white hover:bg-slate-800 font-mono text-xs uppercase tracking-[0.1em] transition-colors flex items-center gap-2">
+                        <i class="fa-solid fa-rotate-left"></i> RESET
+                    </button>
+                </div>
+            </div>
+
+            <!-- Direita: HUD Técnico -->
+            <div class="w-full lg:w-1/4 flex flex-col gap-4">
+                
+                <!-- Terminal Log -->
+                <div class="bg-black border border-slate-800 p-1">
+                    <div class="bg-slate-900 px-2 py-1 text-[10px] font-mono text-slate-400 border-b border-slate-800">SYSTEM LOG</div>
+                    <div id="systemLog" class="terminal">
+                        <div>> EXTEND SYSTEM READY.</div>
+                        <div>> WAITING FOR INPUT...</div>
+                    </div>
+                </div>
+
+                <!-- Histograma -->
+                <div class="bg-[#0a0a0a] border border-slate-800 p-3">
+                    <h4 class="text-[10px] font-mono text-slate-500 mb-2 uppercase">Frequency Map</h4>
+                    <canvas id="histogramCanvas" class="histogram-canvas"></canvas>
+                </div>
+
+                <!-- Metadados -->
+                <div class="bg-[#0a0a0a] border border-slate-800 p-4 flex-grow font-mono text-xs space-y-3">
+                    <h4 class="text-[10px] text-sky-500 mb-2 uppercase border-b border-sky-900/30 pb-1">Image Data</h4>
+                    <div class="flex justify-between"><span class="text-slate-500">FILE:</span> <span id="metaName" class="text-white truncate w-20">--</span></div>
+                    <div class="flex justify-between"><span class="text-slate-500">BASE RES:</span> <span id="metaDims" class="text-slate-300">--</span></div>
+                    <div class="flex justify-between"><span class="text-slate-500">TARGET RES:</span> <span id="metaTarget" class="text-sky-400 font-bold">--</span></div>
+                    <div class="flex justify-between"><span class="text-slate-500">MEMORY EST:</span> <span id="metaMem" class="text-yellow-500 text-right">--</span></div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // --- Setup Inicial e Referências DOM ---
+        const dropZone = document.getElementById('dropZone');
+        const fileInput = document.getElementById('fileInput');
+        const uploadSection = document.getElementById('uploadSection');
+        const resultDashboard = document.getElementById('resultDashboard');
+        const systemLog = document.getElementById('systemLog');
+        
+        const sliderContainer = document.getElementById('sliderContainer');
+        const imgBefore = document.getElementById('imgBefore');
+        const imgAfter = document.getElementById('imgAfter');
+        const sliderControl = document.getElementById('sliderControl');
+        const sliderLine = document.getElementById('sliderLine');
+        
+        const histCanvas = document.getElementById('histogramCanvas');
+        const btnUpscale = document.getElementById('btnUpscale');
+        const btnDownload = document.getElementById('btnDownload');
+        const btnRetry = document.getElementById('btnRetry');
+        const scaleButtons = document.querySelectorAll('.tool-btn[data-scale]');
+        
+        const tagOutput = document.getElementById('tagOutput');
+        const aiProgressOverlay = document.getElementById('aiProgressOverlay');
+        const aiProgressBar = document.getElementById('aiProgressBar');
+        const aiProgressText = document.getElementById('aiProgressText');
+
+        // Variáveis de Estado
+        let rawImageObj = null; 
+        let currentImgWidth = 0;
+        let currentImgHeight = 0;
+        let selectedScale = 2;
+        let isProcessing = false;
+        let upscaledCanvasURL = null;
+
+        // --- Logger do Terminal ---
+        function log(msg, type = 'info') {
+            const div = document.createElement('div');
+            const time = new Date().toLocaleTimeString('pt-BR', {hour12:false});
+            div.innerHTML = `<span class="opacity-50">[${time}]</span> ${msg}`;
+            if(type === 'error') div.style.color = '#ff3333';
+            if(type === 'warning') div.style.color = '#eab308';
+            if(type === 'process') div.style.color = '#7dd3fc';
+            systemLog.appendChild(div);
+            systemLog.scrollTop = systemLog.scrollHeight;
+        }
+
+        // --- Seleção de Escala ---
+        scaleButtons.forEach(btn => {
+            btn.addEventListener('click', () => {
+                if (isProcessing) return;
+                scaleButtons.forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                selectedScale = parseInt(btn.dataset.scale);
+                updateTargetMetadata();
+                log(`> MULTIPLICADOR AJUSTADO PARA: ${selectedScale}X`);
+            });
+        });
+
+        function updateTargetMetadata() {
+            if (!currentImgWidth) return;
+            const tW = currentImgWidth * selectedScale;
+            const tH = currentImgHeight * selectedScale;
+            document.getElementById('metaTarget').textContent = `${tW}x${tH}`;
+            
+            // Estimativa de memória (Largura x Altura x 4 canais em bytes / 1MB)
+            const memEst = ((tW * tH * 4) / (1024 * 1024)).toFixed(1);
+            const memText = document.getElementById('metaMem');
+            memText.textContent = `~${memEst} MB`;
+            
+            if (tW * tH > 25000000) { // ~5K
+                memText.classList.replace('text-yellow-500', 'text-red-500');
+            } else {
+                memText.classList.replace('text-red-500', 'text-yellow-500');
+            }
+        }
+
+        // --- Eventos de Upload ---
+        dropZone.addEventListener('click', () => fileInput.click());
+        dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+        dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault(); dropZone.classList.remove('dragover');
+            if(e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+        });
+        fileInput.addEventListener('change', (e) => { if(e.target.files.length) handleFile(e.target.files[0]); });
+        window.addEventListener('paste', (e) => {
+            const items = (e.clipboardData || e.originalEvent.clipboardData).items;
+            for (let index in items) {
+                if (items[index].kind === 'file' && items[index].type.includes('image/')) {
+                    handleFile(items[index].getAsFile());
+                    break;
+                }
+            }
+        });
+
+        // --- Manipulação do Arquivo ---
+        function handleFile(file) {
+            if (!file.type.startsWith('image/')) return alert('INVALID FILE TYPE');
+            
+            uploadSection.classList.add('hidden');
+            resultDashboard.classList.remove('hidden');
+            
+            log(`> CARREGANDO IMAGEM: ${file.name}`);
+            document.getElementById('metaName').textContent = file.name;
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const img = new Image();
+                img.src = e.target.result;
+                img.onload = () => {
+                    rawImageObj = img;
+                    currentImgWidth = img.width;
+                    currentImgHeight = img.height;
+                    
+                    document.getElementById('metaDims').textContent = `${img.width}x${img.height}`;
+                    updateTargetMetadata();
+                    
+                    imgBefore.src = img.src;
+                    
+                    // Desenha o histograma base
+                    const tempCanvas = document.createElement('canvas');
+                    tempCanvas.width = 100; tempCanvas.height = 100; // Thumbnail para histograma
+                    const ctx = tempCanvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, 100, 100);
+                    updateHistogram(ctx.getImageData(0,0,100,100).data);
+                    
+                    log(`> DADOS BASE EXTRAÍDOS. AGUARDANDO COMANDO DE UPSCALE.`);
+                };
+            };
+            reader.readAsDataURL(file);
+        }
+
+        // --- SISTEMA DE UPSCALE & CONVOLUÇÃO (SUPER RESOLUTION) ---
+        btnUpscale.addEventListener('click', () => {
+            if (isProcessing || !rawImageObj) return;
+            
+            const targetW = currentImgWidth * selectedScale;
+            const targetH = currentImgHeight * selectedScale;
+            
+            // Limitador de segurança para o browser não explodir a memória RAM
+            if (targetW * targetH > 64000000) { // Limite de ~64 Megapixels (~8K)
+                alert("The target resolution is too high for browser memory. Please select a lower multiplier.");
+                log(`> ERRO: LIMITE DE MEMÓRIA EXCEDIDO.`, 'error');
+                return;
+            }
+
+            isProcessing = true;
+            btnUpscale.classList.add('opacity-50', 'cursor-not-allowed');
+            aiProgressOverlay.classList.remove('hidden');
+            
+            log(`> INICIANDO MOTOR NEURAL: SCALE ${selectedScale}X...`, 'process');
+            aiProgressBar.style.width = "10%";
+            aiProgressText.innerText = "ALLOCATING VIRTUAL CANVAS...";
+
+            // Delay assíncrono para renderizar UI
+            setTimeout(() => {
+                executeNeuralUpscale(targetW, targetH);
+            }, 100);
+        });
+
+        function executeNeuralUpscale(w, h) {
+            // Passo 1: Interpolação de Alta Qualidade do Navegador (Bicubic/Lanczos interno)
+            const canvas = document.createElement('canvas');
+            canvas.width = w; 
+            canvas.height = h;
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            
+            log(`> INTERPOLANDO MATRIZ DE PIXELS...`, 'process');
+            aiProgressBar.style.width = "30%";
+            aiProgressText.innerText = "BICUBIC INTERPOLATION PASS...";
+
+            setTimeout(() => {
+                ctx.drawImage(rawImageObj, 0, 0, w, h);
+                let imgData = ctx.getImageData(0, 0, w, h);
+                
+                log(`> APLICANDO FILTRO DE NITIDEZ DE CONVOLUÇÃO...`, 'process');
+                aiProgressBar.style.width = "50%";
+                aiProgressText.innerText = "APPLYING UNSHARP MASK KERNEL...";
+
+                setTimeout(() => {
+                    // Passo 2: Sharpening Inteligente para retirar o blur da ampliação
+                    // Ajustamos a força da nitidez baseada no multiplicador
+                    const sharpenFactor = selectedScale === 2 ? 0.3 : (selectedScale === 4 ? 0.5 : 0.7);
+                    const processedData = applySmartSharpen(imgData, w, h, sharpenFactor);
+                    
+                    aiProgressBar.style.width = "80%";
+                    aiProgressText.innerText = "RENDERING HIGH-RES OUTPUT...";
+                    
+                    setTimeout(() => {
+                        ctx.putImageData(processedData, 0, 0);
+                        upscaledCanvasURL = canvas.toDataURL('image/jpeg', 0.95); // Gera arquivo final
+                        
+                        renderFinalUI();
+                    }, 100);
+                }, 100);
+            }, 100);
+        }
+
+        // Filtro de Convolução Otimizado em 1 Passagem
+        function applySmartSharpen(imgData, w, h, strength) {
+            const side = 3;
+            const halfSide = 1;
+            
+            // Matriz Unsharp Mask Dinâmica
+            const center = 1 + (4 * strength);
+            const edge = -strength;
+            const kernel = [
+                 0,    edge,   0,
+                edge, center, edge,
+                 0,    edge,   0
+            ];
+
+            const src = imgData.data;
+            const sw = w;
+            const sh = h;
+            const output = new ImageData(w, h);
+            const dst = output.data;
+
+            // Loop de convolução otimizado (ignora bordas extremas para ser rápido)
+            for (let y = 1; y < sh - 1; y++) {
+                for (let x = 1; x < sw - 1; x++) {
+                    let dstOff = (y * sw + x) * 4;
+                    let r = 0, g = 0, b = 0;
+
+                    for (let cy = 0; cy < side; cy++) {
+                        for (let cx = 0; cx < side; cx++) {
+                            let scy = y + cy - halfSide;
+                            let scx = x + cx - halfSide;
+                            let srcOff = (scy * sw + scx) * 4;
+                            let wt = kernel[cy * side + cx];
+
+                            r += src[srcOff] * wt;
+                            g += src[srcOff + 1] * wt;
+                            b += src[srcOff + 2] * wt;
+                        }
+                    }
+
+                    // Clamping
+                    dst[dstOff] = Math.max(0, Math.min(255, r));
+                    dst[dstOff + 1] = Math.max(0, Math.min(255, g));
+                    dst[dstOff + 2] = Math.max(0, Math.min(255, b));
+                    dst[dstOff + 3] = 255;
+                }
+            }
+
+            // Copia as bordas da imagem original para o output (para evitar borda preta)
+            for (let i = 0; i < src.length; i+=4) {
+                if (dst[i+3] === 0) { // Se o alpha for 0 (não foi processado no loop)
+                    dst[i] = src[i]; dst[i+1] = src[i+1]; dst[i+2] = src[i+2]; dst[i+3] = 255;
+                }
+            }
+
+            return output;
+        }
+
+        function renderFinalUI() {
+            log('> SUPER-RESOLUÇÃO CONCLUÍDA.', 'process');
+            aiProgressBar.style.width = "100%";
+            
+            // Atualiza UI
+            imgAfter.src = upscaledCanvasURL;
+            sliderContainer.classList.add('show-slider', 'show-after');
+            
+            tagOutput.classList.remove('hidden');
+            btnDownload.classList.remove('hidden');
+            btnRetry.classList.remove('hidden'); 
+            btnUpscale.classList.add('hidden');
+            
+            aiProgressOverlay.classList.add('hidden');
+            isProcessing = false;
+        }
+
+        // --- Botão de Retornar (Tentar outra escala) ---
+        btnRetry.addEventListener('click', () => {
+            sliderContainer.classList.remove('show-slider', 'show-after');
+            tagOutput.classList.add('hidden');
+            
+            btnDownload.classList.add('hidden');
+            btnRetry.classList.add('hidden');
+            btnUpscale.classList.remove('hidden');
+            btnUpscale.classList.remove('opacity-50', 'cursor-not-allowed');
+            
+            sliderControl.value = 50;
+            imgAfter.style.clipPath = `inset(0 50% 0 0)`;
+            sliderLine.style.left = `50%`;
+            
+            upscaledCanvasURL = null;
+            log(`> SISTEMA PRONTO PARA NOVO UPSCALE.`);
+        });
+
+        // --- Interações do Slider ---
+        sliderControl.addEventListener('input', (e) => {
+            const val = e.target.value;
+            imgAfter.style.clipPath = `inset(0 ${100-val}% 0 0)`;
+            sliderLine.style.left = `${val}%`;
+        });
+
+        // --- Botão de Download ---
+        btnDownload.addEventListener('click', () => {
+            if(!upscaledCanvasURL) return;
+            const a = document.createElement('a');
+            a.href = upscaledCanvasURL;
+            a.download = `GamaExtend_${selectedScale}X_${Date.now()}.jpg`;
+            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            log(`> IMAGEM HIGH-RES EXPORTADA.`, 'process');
+        });
+
+        // --- Histograma Fake/Mini para UI ---
+        function updateHistogram(data) {
+            const ctx = histCanvas.getContext('2d');
+            ctx.clearRect(0,0,histCanvas.width, histCanvas.height);
+            ctx.globalCompositeOperation = 'screen';
+            
+            const r=new Array(256).fill(0), g=new Array(256).fill(0), b=new Array(256).fill(0);
+            for(let i=0; i<data.length; i+=4) { // Pula menos pixels por ser um thumbnail
+                r[data[i]]++; g[data[i+1]]++; b[data[i+2]]++;
+            }
+            const max = Math.max(...r,...g,...b);
+            const scale = histCanvas.height / max;
+            
+            [r,g,b].forEach((arr, idx) => {
+                ctx.beginPath();
+                ctx.strokeStyle = idx===0?'#0ea5e9':idx===1?'#38bdf8':'#7dd3fc'; // Tons de azul
+                ctx.moveTo(0, histCanvas.height);
+                for(let i=0; i<256; i++) ctx.lineTo(i/255*histCanvas.width, histCanvas.height - arr[i]*scale);
+                ctx.stroke();
+            });
+        }
+    </script>
+</body>
+</html>
